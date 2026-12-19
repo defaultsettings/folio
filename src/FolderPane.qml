@@ -54,6 +54,10 @@ FocusScope {
     // Ctrl+scroll), shared and remembered the same way as the view.
     property real zoom: host ? host.zoom : 1
     onZoomChanged: if (host && !closable) host.zoom = zoom
+    // How wide the columns are, dragged at a column's edge, shared and
+    // remembered the same way (0 is the default width).
+    property int columnWidth: host ? (host.columnWidth ?? 0) : 0
+    onColumnWidthChanged: if (host && !closable) host.columnWidth = columnWidth
     readonly property var zoomSteps: [0.75, 1, 1.25, 1.5, 2]
     function zoomBy(step) {
         const at = zoomSteps.indexOf(zoom)
@@ -773,8 +777,11 @@ FocusScope {
                   : "FolderGrid.qml"
             // A new view picks up the selection the old one had.
             onLoaded: {
-                if (pane.viewMode === "columns")
+                if (pane.viewMode === "columns") {
                     item.detailsPane = pane
+                    item.baseWidth = Qt.binding(() => pane.columnWidth)
+                    item.resized.connect(width => pane.columnWidth = width)
+                }
                 item.zoom = Qt.binding(() => pane.zoom)
                 if (pane.cursorLetGo)
                     item.letGo()

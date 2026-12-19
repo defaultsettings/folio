@@ -718,6 +718,79 @@ private slots:
         QTRY_COMPARE(orders(), expected);
     }
 
+    // Dragging the line after a column makes the columns wider, the line
+    // staying under the pointer; a double click on it puts the default back.
+    void columnsResizeByDraggingTheirEdge()
+    {
+        QTemporaryDir home;
+        QDir(home.path()).mkpath("Downloads/monkey");
+        Backend backend(home.path());
+        backend.navigate(home.filePath("Downloads"));
+        Theme theme(home.filePath("theme"));
+        FileOps fileOps;
+        Translator translator(home.filePath("language"), home.path());
+        Thumbnails thumbnails(home.filePath("cache"), {home.filePath("none")});
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("fileOps", &fileOps);
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("plugins", QVariantMap{{"views", QVariantMap{}}});
+        engine.addImageProvider("thumb", new ThumbnailProvider(&thumbnails));
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            Window {
+                width: 1200; height: 480; visible: true
+                property int saved: 0
+                property alias columnWidth: folderView.columnWidth
+                FolderColumns {
+                    id: folderView
+                    anchors.fill: parent
+                    baseWidth: saved
+                    onResized: (width) => saved = width
+                }
+            }
+        )", QUrl::fromLocalFile(sourceFolder() + "/ColumnsResizeTest.qml"));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_COMPARE(backend.folder()->rowCount(), 1);
+        const int before = root->property("columnWidth").toInt();
+        QCOMPARE(before, qRound(260 * theme.textScale()));
+
+        // The column showing Downloads, and the line after it.
+        QQuickItem *here = nullptr;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (item->property("model").value<QObject *>() == backend.folder())
+                here = item;
+            for (auto *child : item->childItems())
+                walk(child);
+        };
+        QTRY_VERIFY((walk(window->contentItem()), here));
+        const auto edge = [&] { return here->mapToScene(QPointF(here->width(), here->height() / 2)); };
+        const QPoint start = edge().toPoint();
+        const int columnsLeft = qRound(edge().x() / (before + 1));
+        QVERIFY(columnsLeft >= 1);
+
+        QTest::mousePress(window, Qt::LeftButton, {}, start);
+        for (int dx = 20; dx <= 120; dx += 20)
+            QTest::mouseMove(window, start + QPoint(dx, 0));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, start + QPoint(120, 0));
+
+        const int after = root->property("columnWidth").toInt();
+        QVERIFY2(after > before, qPrintable(QString("%1 -> %2").arg(before).arg(after)));
+        QCOMPARE(root->property("saved").toInt(), qRound(after / theme.textScale()));
+        // The line moved with the pointer, once the columns are laid out again.
+        QTRY_VERIFY2(qAbs(edge().x() - (start.x() + 120)) <= columnsLeft + 1,
+                 qPrintable(QString("edge %1, pointer %2").arg(edge().x()).arg(start.x() + 120)));
+
+        QTest::mouseDClick(window, Qt::LeftButton, {}, edge().toPoint());
+        QTRY_COMPARE(root->property("columnWidth").toInt(), before);
+        QCOMPARE(root->property("saved").toInt(), 0);
+    }
+
     void columnsLoadAncestorsWhenFirstShown_data()
     {
         QTest::addColumn<bool>("mirrored");

@@ -13,11 +13,19 @@ FocusScope {
 
     property alias currentIndex: here.currentIndex
     property real zoom: 1
+    // How wide the columns are before text scaling, as dragged at a column's
+    // edge; 0 is the default. Set by the pane, which remembers it; a drag
+    // asks for a new width with resized().
+    property int baseWidth: 0
+    signal resized(int width)
+    readonly property int defaultBaseWidth: 260
+    readonly property int minBaseWidth: 160
+    readonly property int maxBaseWidth: 900
     // Keep both the current folder and the selected folder's contents legible
     // in the narrower file chooser when enlarged text would otherwise push a
     // column out of view (#243), as long as two columns still fit a readable row.
     readonly property int columnWidth: {
-        const preferred = Math.round(260 * theme.textScale)
+        const preferred = Math.round((baseWidth > 0 ? baseWidth : defaultBaseWidth) * theme.textScale)
         if (typeof chooser === "undefined" || !chooser || flick.width <= 1)
             return preferred
         const minReadable = 172 + Math.round(20 * zoom * theme.textScale) + Math.round(14 * theme.textScale)
@@ -27,7 +35,46 @@ FocusScope {
         return Math.min(preferred, Math.max(minReadable, Math.floor(flick.width)))
     }
     readonly property int columnStep: columnWidth + 1
-    onColumnStepChanged: Qt.callLater(view.revealEnd, true)
+    onColumnStepChanged: if (!resizing) Qt.callLater(view.revealEnd, true)
+
+    // Dragging the line after a column makes every column wider or narrower
+    // (they share one width). The columns left of the line, from the
+    // viewport's edge, grow together, so the line stays under the pointer
+    // and the first column shown stays where it is.
+    property bool resizing: false
+    property real resizeStartX: 0
+    property real resizeStartWidth: 0
+    property real resizeAnchor: 0
+    property real resizeSpan: 1
+    function startResize(column, sceneX) {
+        resizing = true
+        resizeStartX = sceneX
+        resizeStartWidth = columnWidth
+        resizeAnchor = logicalFrom() / columnStep
+        resizeSpan = Math.max(0.5, column + 1 - resizeAnchor)
+    }
+    function resizeTo(sceneX) {
+        if (!resizing)
+            return
+        const delta = (sceneX - resizeStartX) * (LayoutMirroring.enabled ? -1 : 1)
+        const scaled = resizeStartWidth + delta / resizeSpan
+        const base = Math.max(minBaseWidth, Math.min(maxBaseWidth, Math.round(scaled / theme.textScale)))
+        if (base !== baseWidth)
+            resized(base === defaultBaseWidth ? 0 : base)
+        row.forceLayout()
+        setFrom(resizeAnchor * columnStep)
+    }
+    function endResize() {
+        if (!resizing)
+            return
+        resizing = false
+        Qt.callLater(view.revealIfNeeded)
+    }
+    // A double click on the line puts the default width back.
+    function resetWidth() {
+        resizing = false
+        resized(0)
+    }
     readonly property int rowHeight: Math.round(32 * zoom * theme.textScale)
     function keepCurrentInView() {
         if (here.currentIndex >= 0) {
@@ -354,7 +401,35 @@ FocusScope {
         }
     }
 
-    component Separator: Rectangle { width: 1; height: parent ? parent.height : 0; color: Qt.alpha(theme.foreground, 0.1) }
+    // The line after a column, which can be dragged to resize the columns.
+    // Its grip straddles the line, reaching mostly into the column on its
+    // far side, away from the scroll bar at the near column's edge; a little
+    // of it stays on the near side so the line after the last column can be
+    // caught too, where the row ends.
+    component Separator: Rectangle {
+        id: separator
+        // Which column the line follows, counting from the first.
+        property int column: 0
+        width: 1
+        height: parent ? parent.height : 0
+        z: 1
+        color: grip.pressed || grip.containsMouse ? Qt.alpha(theme.foreground, 0.35) : Qt.alpha(theme.foreground, 0.1)
+        MouseArea {
+            id: grip
+            x: LayoutMirroring.enabled ? 3 - width : -2
+            width: 7
+            height: parent.height
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: Qt.SplitHCursor
+            acceptedButtons: Qt.LeftButton
+            onPressed: (mouse) => view.startResize(separator.column, mapToItem(null, mouse.x, mouse.y).x)
+            onPositionChanged: (mouse) => { if (pressed) view.resizeTo(mapToItem(null, mouse.x, mouse.y).x) }
+            onReleased: view.endResize()
+            onCanceled: view.endResize()
+            onDoubleClicked: view.resetWidth()
+        }
+    }
     // Files dropped in a column land in the folder it shows. It lies over
     // the whole column, under its items, rather than in the list's content,
     // which ends at its last item.
@@ -478,10 +553,13 @@ FocusScope {
                 model: trail
                 Row {
                     id: ancestor
+                    required property int index
                     required property string path
                     required property string next
                     property bool shown: false
                     height: row.height
+                    // Above the columns after it, which its line's grip reaches into.
+                    z: ancestors.count - index + 1
 
                     FileListView {
                         id: column
@@ -542,7 +620,7 @@ FocusScope {
                             onActivated: backend.open(path)
                         }
                     }
-                    Separator { }
+                    Separator { column: ancestor.index }
                 }
             }
 
@@ -607,7 +685,7 @@ FocusScope {
                         : plugins.views[backend.path] && plugins.views[backend.path].empty ? plugins.views[backend.path].empty : qsTr("Empty")
                 }
             }
-            Separator { }
+            Separator { column: trail.count }
 
             // A look inside the selected folder; clicking in it goes there.
             FileListView {

@@ -70,6 +70,9 @@ ApplicationWindow {
     // Columns on a first launch; after that, whichever view was used last.
     property string viewMode: "columns"
     property real zoom: 1
+    // How wide the columns are, before text scaling, as dragged at a column's
+    // edge; 0 is the default width.
+    property int columnWidth: 0
 
     // The pane keys, the sidebar and the details go to.
     property var activePane: leftPane
@@ -93,6 +96,7 @@ ApplicationWindow {
     Settings {
         property alias viewMode: win.viewMode
         property alias zoom: win.zoom
+        property alias columnWidth: win.columnWidth
     }
 
     // Ctrl+Alt+N: a second pane on the right, starting where the active
@@ -107,6 +111,7 @@ ApplicationWindow {
             rightPane.closable = true
             rightPane.viewMode = activePane.viewMode
             rightPane.zoom = activePane.zoom
+            rightPane.columnWidth = activePane.columnWidth
             rightPane.closeRequested.connect(closeSplit)
         }
         rightPane.focusView()
